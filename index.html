@@ -87,6 +87,7 @@
   .toast { min-height: 1.4em; font-size: 14px; color: var(--text-secondary); margin-top: 10px; text-align: center; }
   #copyFallback { width: 100%; min-height: 160px; margin-top: 10px; font: 14px/1.6 inherit; padding: 10px; border-radius: 10px;
     border: 1px solid var(--border); background: var(--surface-1); color: var(--text-primary); }
+  .hint a { color: inherit; text-decoration: underline; }
   [hidden] { display: none !important; }
 </style>
 </head>
@@ -112,8 +113,8 @@
 
     <div class="control-row">
       <label for="rateInput">審査金利</label>
-      <div class="input-unit"><input type="number" id="rateInput" value="1.35" min="0" step="0.01" inputmode="decimal" /><span class="unit">%</span></div>
-      <div class="hint">金融機関が審査で使う金利(実際の適用金利とは異なる場合があります)</div>
+      <div class="input-unit"><input type="number" id="rateInput" value="2.75" min="0" step="0.01" inputmode="decimal" /><span class="unit">%</span></div>
+      <div class="hint"><a href="https://www.hokuyobank.co.jp/person/loan/house/j_jloan.html" target="_blank" rel="noopener">北洋銀行 住宅ローン</a>の10年固定金利(2026年12月時点 2.75%)を初期値にしています。金利が変わったら書き換えてください。</div>
     </div>
 
     <div class="control-row">
@@ -123,6 +124,25 @@
   </div>
 
   <div id="resultArea"></div>
+
+  <div class="card">
+    <h2>💰 借入可能額を計算</h2>
+    <div class="control-row">
+      <label for="carInput">車のローンなど他の借入の返済額(月々)</label>
+      <div class="input-unit"><input type="number" id="carInput" value="0" min="0" step="1000" inputmode="numeric" /><span class="unit">円</span></div>
+      <div class="hint">上で入力した年収・借入期間・審査金利・返済比率の基準を使って、住宅ローンをいくらまで借りられるか計算します。</div>
+    </div>
+    <div id="capacityArea"></div>
+  </div>
+
+  <div class="card">
+    <h2>🛠 手動設定</h2>
+    <div class="control-row">
+      <label for="limitInput">返済比率の基準(手動で上書き)</label>
+      <div class="input-unit"><input type="number" id="limitInput" value="" min="1" max="100" step="1" inputmode="decimal" placeholder="自動" /><span class="unit">%</span></div>
+      <div class="hint" id="limitHint"></div>
+    </div>
+  </div>
 
   <div class="card">
     <h2>📤 共有する</h2>
@@ -137,13 +157,13 @@
 </main>
 
 <footer>
-  ※元利均等返済・ボーナス返済なしで計算しています。月々の返済額は1円未満切り捨てです。審査基準は金融機関によって異なるため、目安としてご利用ください。
+  ※元利均等返済・ボーナス返済なしで計算しています。返済比率の基準は、手動設定がなければ年収400万円以上40%、400万円未満25%です。月々の返済額は1円未満切り捨てです。審査基準は金融機関によって異なるため、目安としてご利用ください。
 </footer>
 
 <script>
 const $ = (id) => document.getElementById(id);
 const yen = (n) => Math.round(n).toLocaleString("ja-JP") + "円";
-const FIELDS = { loan: "loanInput", years: "yearsInput", rate: "rateInput", income: "incomeInput" };
+const FIELDS = { loan: "loanInput", years: "yearsInput", rate: "rateInput", income: "incomeInput", car: "carInput", limit: "limitInput" };
 let summaryText = "";
 
 // 元利均等返済の月々返済額(1円未満切り捨て)
@@ -164,12 +184,15 @@ function principalFromPayment(payment, annualRatePct, years) {
   return payment * (f - 1) / (r * f);
 }
 
-// 年収別の返済比率の基準:500万円以上40%、450万円以上35%、400万円以上30%、それ未満25%
+// 年収別の返済比率の基準:400万円以上40%、それ未満25%
+function autoLimitFor(income) {
+  return income >= 4000000 ? 40 : 25;
+}
+
+// 手動設定があればそれを優先
 function limitFor(income) {
-  if (income >= 5000000) return 40;
-  if (income >= 4500000) return 35;
-  if (income >= 4000000) return 30;
-  return 25;
+  const manual = parseFloat($("limitInput").value);
+  return manual > 0 ? manual : autoLimitFor(income);
 }
 
 function render() {
@@ -177,25 +200,62 @@ function render() {
   const years = parseInt($("yearsInput").value, 10);
   const rate = parseFloat($("rateInput").value);
   const income = parseFloat($("incomeInput").value) * 10000;
+  const car = Math.max(0, parseFloat($("carInput").value) || 0);
   const area = $("resultArea");
+  const capArea = $("capacityArea");
+  const isManual = parseFloat($("limitInput").value) > 0;
 
-  if (!(loan > 0) || !(years > 0) || !(rate >= 0) || !(income > 0)) {
-    area.innerHTML = `<div class="card"><div class="error">借入金額・借入期間・審査金利・年収を正しく入力してください。</div></div>`;
+  $("limitHint").textContent = income > 0
+    ? `空欄なら年収から自動で決まります(今の年収だと${autoLimitFor(income)}%)。数字を入れると、判定と借入可能額にその基準を使います。`
+    : "空欄なら年収から自動で決まります。数字を入れると、判定と借入可能額にその基準を使います。";
+
+  if (!(years > 0) || !(rate >= 0) || !(income > 0)) {
+    area.innerHTML = `<div class="card"><div class="error">借入期間・審査金利・年収を正しく入力してください。</div></div>`;
+    capArea.innerHTML = "";
     summaryText = "";
+    return;
+  }
+
+  // 借入可能額:年収 × 基準 − 他の借入の年間返済額 を、住宅ローンの年間返済の上限とする
+  const limit = limitFor(income);
+  const limitLabel = `${limit}%${isManual ? "(手動)" : ""}`;
+  const annualCap = Math.floor(income * limit / 100);
+  const carAnnual = car * 12;
+  const housingAnnual = Math.max(0, annualCap - carAnnual);
+  const housingMonthly = Math.floor(housingAnnual / 12);
+  const maxLoan = Math.floor(principalFromPayment(housingMonthly, rate, years) / 10000);
+
+  capArea.innerHTML = `
+    <div class="ratio-hero">
+      <div class="label">住宅ローンの借入可能額</div>
+      <div class="value">${maxLoan.toLocaleString("ja-JP")}万円</div>
+    </div>
+    <div class="formula">
+      年収 ${yen(income)} × ${limitLabel} = <b>${yen(annualCap)}</b>(年間返済の上限)<br>
+      ${car > 0 ? `− 他の借入 ${yen(car)} × 12ヶ月 = <b>${yen(carAnnual)}</b><br>` : ""}
+      住宅ローンに使える年間返済額 <b>${yen(housingAnnual)}</b>(月々 <b>${yen(housingMonthly)}</b>)<br>
+      → 借入期間 ${years}年・審査金利 ${rate}% で <b>${maxLoan.toLocaleString("ja-JP")}万円</b> まで
+    </div>`;
+
+  const capacityText = [
+    `【借入可能額】${maxLoan.toLocaleString("ja-JP")}万円`,
+    `年収 ${$("incomeInput").value}万円 × ${limitLabel}` + (car > 0 ? ` − 他の借入 月々${yen(car)}` : "") +
+      ` → 月々 ${yen(housingMonthly)} まで(${years}年・${rate}%)`,
+  ];
+
+  if (!(loan > 0)) {
+    area.innerHTML = `<div class="card"><div class="error">返済比率を出すには借入金額を入力してください。</div></div>`;
+    summaryText = capacityText.join("\n");
     return;
   }
 
   const monthly = monthlyPayment(loan, rate, years);
   const annual = monthly * 12;
   const ratio = Math.round(annual / income * 10000) / 100;
-  const limit = limitFor(income);
 
   let verdictClass, verdictText;
-  if (ratio <= limit) { verdictClass = "ok"; verdictText = `無理のない水準(${limit}%以下)`; }
-  else { verdictClass = "ng"; verdictText = `基準(${limit}%)超過`; }
-
-  const maxMonthly = income * limit / 100 / 12;
-  const maxLoan = Math.floor(principalFromPayment(maxMonthly, rate, years) / 10000);
+  if (ratio <= limit) { verdictClass = "ok"; verdictText = `無理のない水準(${isManual ? "手動基準" : ""}${limit}%以下)`; }
+  else { verdictClass = "ng"; verdictText = `${isManual ? "手動基準" : "基準"}(${limit}%)超過`; }
 
   summaryText = [
     "【住宅ローン返済比率】",
@@ -203,6 +263,8 @@ function render() {
     `月々の返済額 ${yen(monthly)} × 12ヶ月 = ${yen(annual)}`,
     `${yen(annual)} ÷ ${yen(income)} = ${ratio.toFixed(2)}%`,
     `よって返済比率は ${ratio.toFixed(2)}%(${verdictText})`,
+    "",
+    ...capacityText,
   ].join("\n");
 
   area.innerHTML = `
@@ -229,7 +291,7 @@ function render() {
         <div class="stat-tile"><div class="label">月々の返済額</div><div class="value">${yen(monthly)}</div></div>
         <div class="stat-tile"><div class="label">年間返済額</div><div class="value">${yen(annual)}</div></div>
         <div class="stat-tile"><div class="label">総返済額</div><div class="value">${yen(monthly * years * 12)}</div></div>
-        <div class="stat-tile"><div class="label">返済比率${limit}%での借入上限</div><div class="value">${maxLoan.toLocaleString("ja-JP")}万円</div></div>
+        <div class="stat-tile"><div class="label">借入可能額</div><div class="value">${maxLoan.toLocaleString("ja-JP")}万円</div></div>
       </div>
     </div>`;
 }
@@ -283,7 +345,7 @@ if (!isStandalone) { $("shareLinkBtn").hidden = true; $("linkHint").hidden = tru
 const params = new URLSearchParams(location.search);
 for (const [key, id] of Object.entries(FIELDS)) {
   const v = params.get(key);
-  if (v !== null && v !== "" && !isNaN(parseFloat(v))) $(id).value = v;
+  if (v !== null && (v === "" || !isNaN(parseFloat(v)))) $(id).value = v;
 }
 
 Object.values(FIELDS).forEach((id) => $(id).addEventListener("input", () => {
